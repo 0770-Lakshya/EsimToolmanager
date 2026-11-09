@@ -93,7 +93,7 @@ def test_unknown_group_gives_clear_error() -> None:
 
 def test_ghdl_warns_about_the_mcode_backend() -> None:
     ghdl = load_tool_list().tools["ghdl"]
-    assert ghdl.known_problems[0].if_output_contains == "mcode code generator"
+    assert ghdl.known_problems[0].if_output_contains == "mcode"
 
 
 @pytest.mark.parametrize(("tool_id", "real_output", "expected_version"), REAL_OUTPUTS)

@@ -99,7 +99,10 @@ apt_backup_packages = ["ghdl-gcc"]
 download_page = "https://github.com/ghdl/ghdl/releases"
 
 [[tools.ghdl.known_problems]]
-if_output_contains = "mcode code generator"
+# GHDL 4 and 5 print "static elaboration, mcode JIT code generator". Older GHDL printed
+# "mcode code generator". The llvm and gcc backends never print "mcode" (checked in
+# Ubuntu 24.04 and 26.04 containers, 9 Nov 2026), so this one word is enough.
+if_output_contains = "mcode"
 message = "GHDL uses the 'mcode' backend, and eSim's NGHDL cannot work with it. Install ghdl-llvm (or ghdl-gcc), then remove ghdl-mcode."
 
 
