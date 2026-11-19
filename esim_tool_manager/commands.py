@@ -18,13 +18,17 @@ class CommandResult:
     """What happened when we ran one outside program."""
 
     worked: bool  # True only when the program ran and finished with exit code 0
-    output: str  # everything it printed (normal output and error output together)
+    output: str  # everything it printed. Empty when show_output=True (it went to the screen).
     exit_code: int | None = None  # None when the program never ran (missing or too slow)
 
 
-def run_command(command: list[str], timeout: float = DEFAULT_TIMEOUT_SECONDS) -> CommandResult:
+def run_command(
+    command: list[str], timeout: float = DEFAULT_TIMEOUT_SECONDS, show_output: bool = False
+) -> CommandResult:
     """Run one outside program and return what happened.
 
+    show_output=True lets the program write straight to the user's screen, so long
+    installs show their own live progress (apt and winget show MB and speed).
     Expected problems (program missing, too slow, can't start) come back as
     CommandResult(worked=False) with a clear message, never as a traceback.
     """
@@ -33,7 +37,8 @@ def run_command(command: list[str], timeout: float = DEFAULT_TIMEOUT_SECONDS) ->
     try:
         finished = subprocess.run(
             command,  # a list, and no shell=True: text like "; rm -rf" stays plain text
-            stdout=subprocess.PIPE,
+            # None means "use our terminal", PIPE means "catch it for us to read".
+            stdout=None if show_output else subprocess.PIPE,
             stderr=subprocess.STDOUT,  # some tools print their version to stderr
             stdin=subprocess.DEVNULL,  # never wait for typing; that would freeze our tool
             encoding="utf-8",
@@ -51,8 +56,11 @@ def run_command(command: list[str], timeout: float = DEFAULT_TIMEOUT_SECONDS) ->
         # For example: the file exists but we're not allowed to run it.
         message = f"Could not start '{program}': {error.strerror}"
         return CommandResult(worked=False, output=message)
+    # finished.stdout is None when the output went to the screen, so we keep "" instead.
     return CommandResult(
-        worked=finished.returncode == 0, output=finished.stdout, exit_code=finished.returncode
+        worked=finished.returncode == 0,
+        output=finished.stdout or "",
+        exit_code=finished.returncode,
     )
 
 

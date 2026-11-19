@@ -81,6 +81,23 @@ def test_shell_symbols_are_passed_as_plain_text() -> None:
     assert result.output.strip() == tricky_text
 
 
+def test_show_output_sends_output_to_the_screen_not_the_result(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    # capfd catches what reaches the real screen, even from another program.
+    # (capsys would miss it: it only sees Python's own print calls.)
+    result = run_command(python_command("print('Fetched 15 MB in 3s (5 MB/s)')"), show_output=True)
+    assert result.worked is True
+    assert result.output == ""
+    assert "Fetched 15 MB in 3s (5 MB/s)" in capfd.readouterr().out
+
+
+def test_show_output_still_reports_a_failure() -> None:
+    result = run_command(python_command("import sys; sys.exit(100)"), show_output=True)
+    assert result.worked is False
+    assert result.exit_code == 100
+
+
 @pytest.mark.parametrize("bad_command", ["ngspice --version", [], ["ngspice", 5], None])
 def test_command_that_is_not_a_list_of_text_is_refused(bad_command: object) -> None:
     with pytest.raises(ValueError, match="must be a list of text"):
