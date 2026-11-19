@@ -1,0 +1,37 @@
+# pyproject.toml: tells pip how to install this project, and tells pytest where things are.
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "esim-tool-manager"
+version = "0.1.0"
+description = "Checks, installs and sets up the outside tools that eSim needs."
+requires-python = ">=3.11"  # tomllib and StrEnum came in Python 3.11
+authors = [{ name = "Lakshya Soni" }]
+# The tool itself uses only the standard library, so it runs on a fresh computer.
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+# After `pip install .`, typing `esim-tm` runs cli.main().
+[project.scripts]
+esim-tm = "esim_tool_manager.cli:main"
+
+[tool.setuptools]
+packages = ["esim_tool_manager"]
+
+# tools.toml is not a .py file, so it must be listed, or pip leaves it out.
+[tool.setuptools.package-data]
+esim_tool_manager = ["tools.toml"]
+
+[tool.ruff]
+# The project keeps lines under 100 characters (ruff's own default is 88).
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Lets plain `pytest` find esim_tool_manager without installing it first.
+pythonpath = ["."]
