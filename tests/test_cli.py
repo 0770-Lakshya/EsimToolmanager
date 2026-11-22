@@ -1,5 +1,6 @@
 """Tests for cli.py: what the user sees, and the exit codes. Outside programs are faked."""
 
+import json
 import shutil
 
 import pytest
@@ -9,9 +10,12 @@ from esim_tool_manager.cli import (
     EXIT_NEEDS_ATTENTION,
     EXIT_OK,
     EXIT_TOOL_LIST_BROKEN,
+    EXIT_WRONG_COMMAND,
     describe_system,
+    install_tools,
     main,
     show_status,
+    update_tools,
 )
 from esim_tool_manager.commands import CommandResult
 from esim_tool_manager.system_info import SystemInfo
@@ -160,3 +164,251 @@ def test_no_command_shows_usage_and_exits_with_2(capsys: pytest.CaptureFixture[s
         main([])
     assert stopped.value.code == 2
     assert "usage: esim-tm" in capsys.readouterr().err
+
+
+# --- status --json ---
+
+
+def test_status_json_gives_each_tool_with_its_state(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_computer(monkeypatch, {"verilator": "Verilator 4.038 2020-07-11"})
+    assert show_status(load_tool_list(), UBUNTU_24_04, as_json=True) == EXIT_NEEDS_ATTENTION
+    report = json.loads(capsys.readouterr().out)
+    assert report["system"]["ubuntu_version"] == "24.04"
+    tools = {tool["id"]: tool for tool in report["tools"]}
+    assert tools["verilator"]["state"] == "too_old"
+    assert tools["verilator"]["found_version"] == "4.038"
+    assert tools["kicad"]["state"] == "missing"
+    assert tools["kicad"]["needed_version"] == "9"
+
+
+# --- install ---
+
+ICARUS_OUTPUT = "Icarus Verilog version 12.0 (stable) ()"
+
+
+@pytest.fixture(autouse=True)
+def fake_log(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
+    """Catch log lines in a list, so no test writes to the real ~/.esim folder."""
+    log_lines: list[tuple] = []
+    monkeypatch.setattr(cli, "write_action", lambda *line: log_lines.append(line))
+    return log_lines
+
+
+def fake_computer_that_installs(
+    monkeypatch: pytest.MonkeyPatch, outputs: dict[str, str]
+) -> list[list[str]]:
+    """Like fake_computer, but an install command "installs" iverilog for real in the fake.
+
+    Returns the list of install commands that were run.
+    """
+    fake_computer(monkeypatch, outputs)
+    install_commands: list[list[str]] = []
+
+    def fake_run_command(
+        command: list[str], timeout: float = 30, show_output: bool = False
+    ) -> CommandResult:
+        if show_output:  # only installers.py shows output live, so this is an install step
+            install_commands.append(command)
+            if "iverilog" in command:
+                outputs["iverilog"] = ICARUS_OUTPUT  # now which() finds it too
+            return CommandResult(worked=True, output="", exit_code=0)
+        program = command[0].removeprefix("/usr/bin/")
+        return CommandResult(worked=True, output=outputs[program], exit_code=0)
+
+    monkeypatch.setattr(commands, "run_command", fake_run_command)
+    return install_commands
+
+
+def test_unknown_tool_id_exits_with_2(capsys: pytest.CaptureFixture[str]) -> None:
+    result = install_tools(load_tool_list(), UBUNTU_24_04, ["spice"], False, False)
+    assert result == EXIT_WRONG_COMMAND
+    assert "unknown tool spice" in capsys.readouterr().err
+
+
+def test_ready_tool_is_not_installed_again(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install_commands = fake_computer_that_installs(monkeypatch, {"iverilog": ICARUS_OUTPUT})
+    assert install_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], False, True) == EXIT_OK
+    assert "Already ready." in capsys.readouterr().out
+    assert install_commands == []
+
+
+def test_missing_tool_is_installed_logged_and_checked_again(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_log: list[tuple]
+) -> None:
+    install_commands = fake_computer_that_installs(monkeypatch, {})
+    assert install_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], False, True) == EXIT_OK
+    assert install_commands[-1] == ["sudo", "apt-get", "install", "-y", "iverilog"]
+    assert "Check after install: Version 12.0 works with eSim." in capsys.readouterr().out
+    assert fake_log == [("install", "iverilog", True, "Icarus Verilog is installed.")]
+
+
+def test_dry_run_installs_nothing_and_logs_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_log: list[tuple]
+) -> None:
+    install_commands = fake_computer_that_installs(monkeypatch, {})
+    assert install_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], True, False) == EXIT_OK
+    assert "Would run: sudo apt-get install -y iverilog" in capsys.readouterr().out
+    assert install_commands == []
+    assert fake_log == []
+
+
+def test_answering_no_skips_the_install(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install_commands = fake_computer_that_installs(monkeypatch, {})
+    monkeypatch.setattr("builtins.input", lambda question: "n")
+    result = install_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], False, False)
+    assert result == EXIT_NEEDS_ATTENTION
+    assert "Skipped." in capsys.readouterr().out
+    assert install_commands == []
+
+
+def test_no_keyboard_counts_as_no(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_commands = fake_computer_that_installs(monkeypatch, {})
+
+    def no_keyboard(question: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", no_keyboard)
+    result = install_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], False, False)
+    assert result == EXIT_NEEDS_ATTENTION
+    assert install_commands == []
+
+
+def test_tool_without_an_installer_shows_its_download_page(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_computer_that_installs(monkeypatch, {})
+    result = install_tools(load_tool_list(), WINDOWS, ["ngspice"], False, True)
+    assert result == EXIT_NEEDS_ATTENTION
+    assert "https://ngspice.sourceforge.io/download.html" in capsys.readouterr().out
+
+
+# --- update ---
+
+OLD_ICARUS = "12.0-2build2"
+NEW_ICARUS = "12.0-3"
+
+
+def fake_computer_with_apt(
+    monkeypatch: pytest.MonkeyPatch,
+    outputs: dict[str, str],
+    apt_versions: dict[str, tuple[str, str]],
+    failing_words: tuple[str, ...] = (),
+) -> list[list[str]]:
+    """Like fake_computer, plus a fake apt: package name -> (installed, newest).
+
+    An upgrade command makes the installed version the newest one. Returns the list of
+    apt-get commands that were run. A command fails if any of its words is in failing_words.
+    """
+    fake_computer(monkeypatch, outputs)
+    apt_commands: list[list[str]] = []
+
+    def fake_run_command(
+        command: list[str], timeout: float = 30, show_output: bool = False
+    ) -> CommandResult:
+        if command[:4] == ["env", "LC_ALL=C", "apt-cache", "policy"]:
+            installed, newest = apt_versions.get(command[-1], ("(none)", "(none)"))
+            output = f"{command[-1]}:\n  Installed: {installed}\n  Candidate: {newest}\n"
+            return CommandResult(worked=True, output=output, exit_code=0)
+        if show_output:  # an apt-get step from installers.py
+            apt_commands.append(command)
+            if any(word in failing_words for word in command):
+                return CommandResult(worked=False, output="", exit_code=100)
+            for package, (_, newest) in apt_versions.items():
+                if package in command:
+                    apt_versions[package] = (newest, newest)
+            return CommandResult(worked=True, output="", exit_code=0)
+        program = command[0].removeprefix("/usr/bin/")
+        return CommandResult(worked=True, output=outputs[program], exit_code=0)
+
+    monkeypatch.setattr(commands, "run_command", fake_run_command)
+    return apt_commands
+
+
+def test_update_upgrades_a_tool_with_a_newer_version(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_log: list[tuple]
+) -> None:
+    apt_versions = {"iverilog": (OLD_ICARUS, NEW_ICARUS)}
+    apt_commands = fake_computer_with_apt(monkeypatch, {"iverilog": ICARUS_OUTPUT}, apt_versions)
+    result = update_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], False, True)
+    output = capsys.readouterr().out
+    assert result == EXIT_OK
+    assert "Newer version found: iverilog 12.0-2build2 to 12.0-3" in output
+    assert "Check after update: Version 12.0 works with eSim." in output
+    assert apt_commands == [
+        ["sudo", "apt-get", "update"],
+        ["sudo", "apt-get", "install", "--only-upgrade", "-y", "iverilog"],
+    ]
+    assert fake_log == [("update", "iverilog", True, "Icarus Verilog is updated.")]
+
+
+def test_update_with_nothing_newer_only_refreshes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_log: list[tuple]
+) -> None:
+    apt_versions = {"iverilog": (NEW_ICARUS, NEW_ICARUS)}
+    apt_commands = fake_computer_with_apt(monkeypatch, {"iverilog": ICARUS_OUTPUT}, apt_versions)
+    result = update_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], False, True)
+    assert result == EXIT_OK
+    assert "No newer version in apt." in capsys.readouterr().out
+    assert apt_commands == [["sudo", "apt-get", "update"]]
+    assert fake_log == []
+
+
+def test_update_of_a_missing_tool_says_to_install_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_computer_with_apt(monkeypatch, {}, {})
+    result = update_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], False, True)
+    assert result == EXIT_NEEDS_ATTENTION
+    assert "To install it, run: esim-tm install iverilog" in capsys.readouterr().out
+
+
+def test_update_dry_run_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake_log: list[tuple]
+) -> None:
+    apt_versions = {"iverilog": (OLD_ICARUS, NEW_ICARUS)}
+    apt_commands = fake_computer_with_apt(monkeypatch, {"iverilog": ICARUS_OUTPUT}, apt_versions)
+    result = update_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], True, False)
+    output = capsys.readouterr().out
+    assert result == EXIT_OK
+    assert "Would run: sudo apt-get update" in output
+    assert "Would run: sudo apt-get install --only-upgrade -y iverilog" in output
+    assert apt_commands == []
+    assert fake_log == []
+
+
+def test_update_stops_when_the_refresh_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    apt_versions = {"iverilog": (OLD_ICARUS, NEW_ICARUS)}
+    apt_commands = fake_computer_with_apt(
+        monkeypatch, {"iverilog": ICARUS_OUTPUT}, apt_versions, failing_words=("update",)
+    )
+    result = update_tools(load_tool_list(), UBUNTU_24_04, ["iverilog"], False, True)
+    assert result == EXIT_NEEDS_ATTENTION
+    assert "could not refresh" in capsys.readouterr().err
+    assert apt_commands == [["sudo", "apt-get", "update"]]
+
+
+def test_update_on_windows_gives_the_download_page(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_computer_with_apt(monkeypatch, {"verilator": "Verilator 5.020 2024-01-01"}, {})
+    result = update_tools(load_tool_list(), WINDOWS, ["verilator"], False, True)
+    assert result == EXIT_NEEDS_ATTENTION
+    assert "can't be updated automatically" in capsys.readouterr().out
+
+
+def test_update_command_runs_through_main(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    apt_versions = {"iverilog": (NEW_ICARUS, NEW_ICARUS)}
+    fake_computer_with_apt(monkeypatch, {"iverilog": ICARUS_OUTPUT}, apt_versions)
+    monkeypatch.setattr(cli, "find_system_info", lambda: UBUNTU_24_04)
+    assert main(["update", "iverilog", "--yes"]) == EXIT_OK
+    assert "No newer version in apt." in capsys.readouterr().out
