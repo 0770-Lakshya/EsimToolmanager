@@ -154,6 +154,11 @@ This is the whole path, step by step, on Ubuntu 24.04 as a normal user:
 8. **version_check.py** checks GHDL again. It prints "Version 4.1.0 works with eSim", and the
    command ends with exit code 0.
 
+Here is a real run of the same steps, for Icarus Verilog in a fresh Ubuntu 26.04 container.
+(apt's own progress lines are folded into one grey line.)
+
+![install iverilog: ask, refresh apt, install, check again](images/install_iverilog.svg)
+
 Step 8 matters. apt saying "done" isn't proof. The tool only says "ready" after the real version
 passes the check.
 
@@ -179,6 +184,8 @@ Two small details:
 
 I tested this for real: I installed an older GHDL (`4.1.0+dfsg-0ubuntu2`) in Ubuntu 24.04, and
 `update` found and installed `4.1.0+dfsg-0ubuntu2.1`. Running it again said "No newer version".
+
+![update ghdl on Ubuntu 24.04: newer version found, upgraded, checked again](images/update_ghdl.svg)
 
 ## 8. Choices I made, and what I didn't pick
 
@@ -241,6 +248,10 @@ These rules come from eSim 2.6's own install scripts (`install-eSim.sh` and `ins
 **KiCad needs a different version on each Ubuntu.** Ubuntu 24.04 only has KiCad 7, but eSim needs
 9 there, so the tool first adds KiCad's official package source (a "PPA"). Ubuntu 25.04 has KiCad
 8, which eSim accepts there. Ubuntu 26.04 already has KiCad 9.
+
+On Ubuntu 24.04, a dry run shows the extra PPA steps before the KiCad install:
+
+![KiCad dry run on Ubuntu 24.04, with the PPA steps](images/kicad_dry_run.svg)
 
 **GHDL must not use "mcode".** GHDL comes in three kinds: mcode, llvm and gcc. eSim's NGHDL only
 works with llvm or gcc. So the tool installs `ghdl-llvm`, tries `ghdl-gcc` if that fails, and never
