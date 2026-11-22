@@ -61,52 +61,70 @@ Exit codes, so scripts can tell what happened without reading the text:
 
 ## Example
 
-A fresh Ubuntu 24.04 container, as a normal user:
+These are real runs in fresh Ubuntu Docker containers. The only change: apt prints dozens of
+its own progress lines, and those are folded into one grey `[apt output: N lines]` line.
 
-```text
-$ python3 -m esim_tool_manager install iverilog
-System: Ubuntu 24.04 (package manager: apt)
+**1. A fresh Ubuntu 26.04. Nothing is installed yet:**
 
-Icarus Verilog:
-  Not found on this computer.
-  Install Icarus Verilog? [y/N] y
-Running: sudo apt-get update
-Running: sudo apt-get install -y iverilog
-  ...apt prints its own progress here...
-  Icarus Verilog is installed.
-  Check after install: Version 12.0 works with eSim.
+![status on a fresh Ubuntu 26.04: all five tools missing](docs/images/status_fresh.svg)
 
-$ python3 -m esim_tool_manager status
-System: Ubuntu 24.04 (package manager: apt)
+**2. Installing one tool. It asks first, and checks the version after:**
 
-  Tool            State     Found     Needed
-  KiCad           MISSING   -         9 or newer
-  Ngspice         MISSING   -         any
-  GHDL            MISSING   -         any
-  Verilator       MISSING   -         5.0 or newer
-  Icarus Verilog  OK        12.0      any
+![install iverilog: refresh apt, install, check the version again](docs/images/install_iverilog.svg)
 
-What to do:
-  KiCad: Not found on this computer.
-    Download page: https://www.kicad.org/download/
-  ...
+**3. After installing four tools.** (KiCad was left out because it's a large download.)
 
-1 of 5 tools are ready.
+![status after installing: four tools OK](docs/images/status_after_install.svg)
+
+**4. Updating. This Ubuntu 24.04 had an older GHDL on purpose:**
+
+![update ghdl: newer version found, upgraded, checked again](docs/images/update_ghdl.svg)
+
+## Try it yourself (for reviewers)
+
+Everything below runs inside a throwaway Docker container, so nothing on your computer
+changes. Start from the folder where you cloned this repository.
+
+**Check, install, and check again (Ubuntu 26.04):**
+
+```bash
+docker run --rm -it -v "$PWD:/app" -w /app ubuntu:26.04 bash
+apt-get update && apt-get install -y python3
+python3 -m esim_tool_manager status
+python3 -m esim_tool_manager install iverilog ghdl
+python3 -m esim_tool_manager status
+cat ~/.esim/tool-manager/actions.log
 ```
 
-And an update. This container had an older GHDL on purpose:
+Answer `n` once to see that nothing happens without your yes.
 
-```text
-$ python3 -m esim_tool_manager update ghdl --yes
-System: Ubuntu 24.04 (package manager: apt)
-Running: apt-get update
+**See the KiCad PPA step, and a real update (Ubuntu 24.04):**
 
-GHDL:
-  Newer version found: ghdl-llvm 4.1.0+dfsg-0ubuntu2 to 4.1.0+dfsg-0ubuntu2.1
-Running: apt-get install --only-upgrade -y ghdl-llvm ghdl-gcc
-  GHDL is updated.
-  Check after update: Version 4.1.0 works with eSim.
+Ubuntu 24.04 has two versions of GHDL, so you can install the older one and let the tool
+update it.
+
+```bash
+docker run --rm -it -v "$PWD:/app" -w /app ubuntu:24.04 bash
+apt-get update && apt-get install -y python3
+python3 -m esim_tool_manager install --dry-run
+apt-get install -y ghdl-llvm=4.1.0+dfsg-0ubuntu2 ghdl-common=4.1.0+dfsg-0ubuntu2
+python3 -m esim_tool_manager update ghdl
 ```
+
+**Run the tests inside the container:**
+
+```bash
+apt-get install -y python3-pytest
+python3 -m pytest
+```
+
+**What to look at first:**
+
+- [docs/design.md](docs/design.md): why it's built this way, and the choices behind it.
+- [esim_tool_manager/tools.toml](esim_tool_manager/tools.toml): every tool fact, with where each one came from.
+- [tests/](tests/): 130 tests. Each test name reads like a sentence.
+- The repository's **Actions** tab: the tests on Windows, Ubuntu and macOS, and a full real
+  install in fresh Ubuntu 24.04 and 26.04.
 
 ## What it does on each system
 
@@ -136,10 +154,7 @@ These rules come from eSim 2.6's own install scripts (`install-eSim.sh` and `ins
 Every real install and update adds one line to `~/.esim/tool-manager/actions.log` (eSim keeps
 its own settings in `~/.esim/`). Dry runs and skipped tools are not logged.
 
-```text
-2026-11-22 05:14:34  install  iverilog   worked  Icarus Verilog is installed.
-2026-11-22 05:43:01  update   ghdl       worked  GHDL is updated.
-```
+![the action log after installing four tools](docs/images/actions_log.svg)
 
 ## Adding a new tool
 
@@ -154,8 +169,10 @@ are needed for either one.
 ## Running the tests
 
 ```bash
-pip install pytest
-pytest
+pip install pytest ruff
+pytest              # all 130 tests, in about two seconds
+pytest -v           # the same, with each test's name
+ruff check .        # code style check
 ```
 
 The tests never install or run real programs. They replace the one function that runs outside
@@ -166,6 +183,31 @@ does a full real install of all five tools in fresh Ubuntu 24.04 and 26.04 conta
 checks that `status` says they are all ready and that `update` finds nothing left to do.
 
 ## How the code is laid out
+
+```text
+esim-tool-manager/
+├── esim_tool_manager/          the tool itself
+│   ├── tools.toml              every tool fact (the data)
+│   ├── tool_list.py            reads tools.toml
+│   ├── system_info.py          which computer is this?
+│   ├── commands.py             runs other programs (the only place that does)
+│   ├── version_check.py        finds and judges versions
+│   ├── installers.py           makes and runs install and update plans
+│   ├── logbook.py              writes the log
+│   ├── cli.py                  the commands you type
+│   ├── __main__.py             lets "python -m esim_tool_manager" work
+│   └── __init__.py             marks the folder as a Python package
+├── tests/                      one test file for each code file
+├── docs/
+│   ├── design.md               the design document
+│   └── images/                 the terminal pictures used in these docs
+├── .github/workflows/tests.yml GitHub runs the tests after every push
+├── pyproject.toml              how pip installs it, plus pytest and ruff settings
+└── README.md                   this file
+```
+
+To read the code, start at `tools.toml` and go down the list. Each file only uses the ones
+above it.
 
 | File | Job |
 |---|---|
