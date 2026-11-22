@@ -1,0 +1,55 @@
+# tests.yml: GitHub runs this after every push, so a mistake shows up as a red cross on the commit.
+#
+# Job 1 runs pytest and ruff on Windows, Ubuntu and macOS. The tests fake every outside command.
+# Job 2 installs every tool for real in fresh Ubuntu 24.04 and 26.04 containers, then checks
+# that `status` says all 5 are ready. This is the only place where real installs are tested.
+# The idea of testing in fresh containers is adapted from eSim's test_platform_utils.yml (GPL-3.0).
+
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unit-tests:
+    strategy:
+      # Keep running the other systems when one fails, so we see every failure at once.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # 3.11 is the oldest Python we support (tomllib), 3.14 is the newest.
+        python-version: ["3.11", "3.14"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install pytest ruff
+      - run: ruff check .
+      - run: pytest
+
+  real-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        # 24.04 needs the KiCad PPA, and 26.04 has KiCad 9 in its own packages.
+        ubuntu: ["24.04", "26.04"]
+    runs-on: ubuntu-latest
+    container: ubuntu:${{ matrix.ubuntu }}
+    env:
+      # A fresh container has no time zone set, so the tzdata package could stop and ask
+      # for one. A normal desktop Ubuntu already has it, so this only matters here.
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v5
+      - run: apt-get update && apt-get install -y python3
+      - run: python3 -m esim_tool_manager install --dry-run
+      # Exit code 0 only if every tool is installed and passes its version check afterwards.
+      - run: python3 -m esim_tool_manager install --yes
+      - run: python3 -m esim_tool_manager status
+      - run: python3 -m esim_tool_manager status --json
+      # Everything was just installed at its newest version, so this must find nothing to do.
+      - run: python3 -m esim_tool_manager update --yes
+      - run: cat ~/.esim/tool-manager/actions.log
