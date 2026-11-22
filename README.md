@@ -34,7 +34,16 @@ python3 -m esim_tool_manager status
 
 On Windows, type `python` instead of `python3`.
 
-If you want a short `esim-tm` command instead, run `pip install .` in the folder once.
+If you want a short `esim-tm` command instead, install it into a virtual environment once.
+(Ubuntu 24.04 and newer don't allow `pip install` outside one.)
+
+```bash
+sudo apt-get install -y python3-venv
+python3 -m venv .venv
+source .venv/bin/activate
+pip install .
+esim-tm status
+```
 
 ## Commands
 
