@@ -89,7 +89,7 @@ its own progress lines, and those are folded into one grey `[apt output: N lines
 
 ![update ghdl: newer version found, upgraded, checked again](docs/images/update_ghdl.svg)
 
-## Try it yourself (for reviewers)
+## Try it yourself 
 
 Everything below runs inside a throwaway Docker container, so nothing on your computer
 changes. Start from the folder where you cloned this repository.
